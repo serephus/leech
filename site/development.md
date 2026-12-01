@@ -47,7 +47,6 @@ Because it uses `fetchPnpmDeps`, the dependency hash is pinned: when
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | `ci.yml` | pull requests | install, `typecheck`, `test`, `build` |
-| `git-linear-checks.yml` | pull requests | linear-history check via [`serephus/perch`](https://github.com/serephus/perch) |
 | `dist.yml` | tag push (`v*`) | builds `dist/`, force-moves the tag, publishes a GitHub Release |
 | `monthly-semver-release.yml` | monthly cron | opens a version-bump PR (updates `README.md` and `package.json`) |
 | `tag-on-merge.yml` | version-bump PR merged | creates the release tag |
