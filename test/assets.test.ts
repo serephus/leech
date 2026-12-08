@@ -3,8 +3,10 @@ import {
   assetFilename,
   assetReference,
   assetStoragePath,
+  decodeHtmlEntities,
   downloadAsset,
   extractAssetUrls,
+  MAX_ASSET_BYTES,
   rewriteAssetUrls,
 } from "../src/assets";
 import { toMarkdown, toTypst } from "../src/render";
@@ -27,6 +29,25 @@ describe("extractAssetUrls", () => {
 
   it("returns an empty list for no images", () => {
     expect(extractAssetUrls("<p>no images</p>")).toEqual([]);
+  });
+
+  it("decodes HTML entities in src values", () => {
+    const html =
+      '<img src="https://e.com/a.png?x=1&amp;y=2"/>';
+    expect(extractAssetUrls(html)).toEqual(["https://e.com/a.png?x=1&y=2"]);
+  });
+});
+
+describe("decodeHtmlEntities", () => {
+  it("decodes named and numeric references", () => {
+    expect(decodeHtmlEntities("a &amp; b &lt; c &quot;d&quot;")).toBe(
+      'a & b < c "d"'
+    );
+    expect(decodeHtmlEntities("&#65;&#x42;&#x1f600;")).toBe("AB😀");
+  });
+
+  it("leaves unknown entities untouched", () => {
+    expect(decodeHtmlEntities("a&unknown;b")).toBe("a&unknown;b");
   });
 });
 
@@ -120,6 +141,15 @@ describe("rewriteAssetUrls", () => {
     );
     expect(out).toBe('<img src="/images/query.png"/>');
   });
+
+  it("rewrites the HTML-escaped form of a decoded url", () => {
+    const html = '<img src="https://e.com/a.png?x=1&amp;y=2"/>';
+    const out = rewriteAssetUrls(
+      html,
+      new Map([["https://e.com/a.png?x=1&y=2", "/images/a.png"]])
+    );
+    expect(out).toBe('<img src="/images/a.png"/>');
+  });
 });
 
 describe("downloadAsset", () => {
@@ -154,6 +184,24 @@ describe("downloadAsset", () => {
     );
     await expect(downloadAsset("https://e.com/missing.png")).rejects.toThrow(
       /HTTP 404 Not Found/
+    );
+  });
+
+  it("rejects assets larger than the limit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        headers: {
+          get: () => String(MAX_ASSET_BYTES + 1),
+        },
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }))
+    );
+    await expect(downloadAsset("https://e.com/huge.png")).rejects.toThrow(
+      /asset too large/
     );
   });
 });
