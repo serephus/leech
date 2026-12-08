@@ -119,6 +119,14 @@ Action inputs:
 | `dry-run` | no | Render and log only; create no commits. |
 | `verbose` | no | Verbose logging. |
 
+Action outputs:
+
+| Output | Description |
+| --- | --- |
+| `synced` | Submissions committed this run (or planned in dry-run mode). |
+| `skipped-filtered` | Candidate submissions removed by filters. |
+| `watermark` | Watermark (unix seconds) at the start of the run. |
+
 ## Configuration reference
 
 Every option with its default value. Omit any key to use the default. Unknown
@@ -282,8 +290,8 @@ content, default `["^", "^"]` / `["~", "~"]`; `false` renders inline),
   `headingPrefixes` (prefix per heading level 1-6, default
   `["", "= ", "== ", ...]`), `codeFence` (default ` ``` `), `escape`
   (default `true`; escapes Typst special characters in text, including
-  `[`/`]` so unmatched brackets in problem strings don't break the
-  document), `hr` (default `#line(length: 100%)`), and `superscript` /
+  brackets, backticks, `~`, and line-leading list/heading markers), `hr`
+  (default `#line(length: 100%)`), and `superscript` /
   `subscript` (wrapper `[prefix, suffix]`, default `["#super[", "]"]` /
   `["#sub[", "]"]` — real Typst super/subscripts; `false` renders inline).
 
@@ -335,7 +343,10 @@ the hook context as JSON on stdin and as `LEECH_*` environment variables.
   committed, `when: after-commit` runs after the commit object is created
   (observational).
 - `post` — once, after all submissions but before the single ref update; files
-  it writes become an optional post-sync commit in the same push.
+  it writes become an optional post-sync commit in the same push. The post
+  commit is stamped with the run's final watermark (the newest synced
+  submission), not the current time, so it never advances the watermark past
+  submissions this run skipped.
 
 A hook is a string (shorthand for `{ run }`) or an object:
 
@@ -350,7 +361,9 @@ hooks:
   submission:
     when: before-commit  # before-commit | after-commit
     run: |
-      npx prettier --write '{{ question.title_slug }}/{{ submission.lang_ext }}'
+      # Run inside the hook workspace, where this submission's files live.
+      cd "$LEECH_HOOK_DIR"
+      npx prettier --write .
 
   post:
     run: node .github/generate-index.mjs "$LEECH_HOOK_DIR"
@@ -379,15 +392,19 @@ Hooks read a JSON context from stdin and get `LEECH_*` convenience variables:
 The stdin JSON for `submission` contains the same `submission`/`question`
 objects as file templates, plus `index`, `total`, `files`, and `workspace`.
 `pre` gets `watermark` and `prefix`; `post` gets `summary`, `finalWatermark`,
-`pushed`, and `submissions`. See [docs/hooks.md](docs/hooks.md) for the full
-context schema.
+`commitCount`, and `submissions`. See [docs/hooks.md](docs/hooks.md) for the
+full context schema.
 
 ### Workspace (before-commit)
 
 For `submission` with `when: before-commit`, leech materializes the rendered
 files and downloaded assets into a temp directory (`LEECH_HOOK_DIR`), runs the
 hook, then commits whatever is left: the hook may edit files in place, add
-files, or delete files. Unchanged binary files keep their exact bytes.
+files, or delete files. Deleting a materialized file excludes it from this
+commit; it does not remove a file that already exists on the branch at the same
+path (commits are built on top of the branch tree). Unchanged binary files keep
+their exact bytes, executable bits are preserved, and a `.git` directory written
+by the hook is ignored.
 
 ### Dry-run
 
@@ -511,11 +528,17 @@ starts with `commit.prefix` has `author.date` >= the submission timestamp —
 leech stamps every sync commit with the submission's timestamp as the author
 date. The watermark is found by walking the branch history (newest first,
 100 commits per page) and taking the newest author date among prefixed commits.
+The optional post-sync commit is stamped with the run's final watermark, so it
+never moves the watermark past a submission that was skipped (transient API
+failure, locked problem, list lag); those are retried on the next run.
 
 - There is no state file and nothing to migrate.
 - **Changing `commit.prefix` resets the watermark** — old sync commits stop
   matching and everything is re-synced (overwriting existing files, one commit
   per submission). Pick a prefix and keep it.
+- **Changing filters does not backfill.** Submissions older than the newest
+  synced one are never candidates again. To import older submissions, reset the
+  watermark (change the prefix temporarily) or sync into a fresh branch.
 - Migrating from another tool: point `commit.prefix` at the header your old
   sync commits use (e.g. `Sync LeetCode submission` or `[LeetCode Sync]`) to
   inherit the watermark from existing history.

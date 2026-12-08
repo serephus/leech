@@ -1,7 +1,7 @@
 # Design: Hooks (pre / per-submission / post sync)
 
-Status: proposal — maps to the README roadmap item
-"Hooks (pre/post sync, per-submission)".
+Status: implemented — this document describes the shipped behavior and the
+schema; user-facing usage lives in the site's Hooks guide.
 
 ## 1. Goals and non-goals
 
@@ -27,7 +27,8 @@ Status: proposal — maps to the README roadmap item
   environment; if a hook needs the repo's files, the workflow should
   `actions/checkout` first (the hook's `cwd` is the runner workspace).
 - No Windows support for hooks (leech targets `ubuntu-latest`; `bash` is the
-  default shell). Shell command strings are run with `bash -e -o pipefail -c`.
+  default shell). bash-like shells run commands with `-e -o pipefail -c`; other
+  shells get `-c` with `set -e` prepended.
 - No remote/plugin hooks (no fetching scripts from URLs). Hooks are literal
   config strings, like the rest of the config.
 - No passing of secrets to hooks. Hooks inherit a scrubbed environment.
@@ -61,7 +62,8 @@ parse config
   locally but before the branch ref is advanced. It is observational only.
 - `post` runs after the submission loop and before `flush()`. Files it writes
   become an optional post-sync commit that is chained after the last
-  submission commit and pushed in the same ref update.
+  submission commit and pushed in the same ref update. It is stamped with the
+  final watermark, so it does not advance past skipped submissions.
 
 Because `flush()` is the only ref update and every hook runs before it,
 an aborted run (any hook error with `onError: fail`) pushes **nothing** —
@@ -75,7 +77,7 @@ dangling and garbage-collected by GitHub; no ref ever points at them.
 
 ```yaml
 hooks:
-  shell: bash            # default; argv becomes [shell, "-e", "-o", "pipefail", "-c", cmd]
+  shell: bash            # default; bash-like shells get -e -o pipefail -c, others -c + set -e
   timeoutMs: 30000       # default per-hook timeout; 0 = no timeout; per-hook overrides
   onError: fail          # default when a hook exits non-zero; fail | warn
 
@@ -131,8 +133,11 @@ hooks:
 
 Each hook is spawned with:
 
-- **argv**: `[shell, "-e", "-o", "pipefail", "-c", run]` (shell from
-  `hooks.shell`, default `bash`).
+- **argv**: `[shell, "-e", "-o", "pipefail", "-c", run]` for bash-like shells
+  (bash, zsh, ksh, mksh); other shells (e.g. `/bin/sh`) get `[shell, "-c",
+  "set -e\n" + run]` because they reject `-o pipefail`.
+- **process group**: the child is spawned detached, so a timeout can signal the
+  whole tree (backgrounded descendants included), not just the shell.
 - **stdin**: one JSON object (the context, §4.2), then EOF.
 - **stdout/stderr**: streamed to the action log, line-prefixed with
   `[leech:hook:<name>]`. On success only stdout/stderr are shown in verbose
@@ -189,7 +194,7 @@ interface PostHookContext extends RepoContext {
   hook: "post";
   summary: SyncSummary;           // scanned, skippedFiltered, synced, watermark (pre-sync)
   finalWatermark: number;
-  pushed: number;                 // submission commits created this run (post commit may add one more)
+  commitCount: number;            // submission commits created this run (post commit may add one more)
   submissions: Array<{
     id: number;
     slug: string;
@@ -238,7 +243,8 @@ using the §4.2 context as the template context.
 submission:
   when: before-commit
   run: |
-    npx prettier --write '{{ question.title_slug }}/{{ submission.lang_ext }}'
+    cd "$LEECH_HOOK_DIR"
+    npx prettier --write .
     echo "{{ question.frontend_id }}: {{ submission.status }}"
 ```
 
@@ -250,7 +256,7 @@ Per-point availability:
 - `submission` — everything in `SubmissionHookContext`, including
   `submission`, `question`, `index`, `total`, `files`, `phase`, `workspace`.
 - `post` — everything in `PostHookContext`: `summary`, `finalWatermark`,
-  `pushed`, `submissions`, plus the `RepoContext` fields.
+  `commitCount`, `submissions`, plus the `RepoContext` fields.
 
 A render error is treated as a hook error: it obeys `onError` and, with
 `fail`, aborts the sync before any push. To emit a literal `{{ }}` in a shell
@@ -274,9 +280,10 @@ On **any** error the hook's workspace is discarded (never partially committed):
 - `skip` → (only `submission.before-commit`) log and continue without committing this
   submission.
 
-Timeout is implemented by sending `SIGTERM` to the spawned process, then
+Timeout is implemented by sending `SIGTERM` to the hook's process group, then
 `SIGKILL` after a short grace period; it is reported as an error with
-`onError` handling as above.
+`onError` handling as above. Descendants the hook backgrounded are signalled
+too.
 
 ## 6. File influence (workspace protocol)
 
@@ -299,8 +306,12 @@ Encoding is preserved exactly:
   This guarantees untouched PNGs are never re-encoded.
 - A changed or newly added file is read as bytes; if it contains a NUL byte it
   is committed `base64`, otherwise `utf-8`.
+- The file mode follows the workspace: an executable file is committed as
+  `100755`, everything else as `100644`. A `.git` directory is ignored.
 - A materialized file that is missing after the hook is dropped from the
-  commit.
+  commit. It cannot remove a file that already exists on the branch at the same
+  path: the new tree is layered on top of the branch tree, so only the paths
+  listed in the commit are added/overwritten.
 
 A `submission` (`after-commit`) hook has no workspace (`LEECH_HOOK_DIR` is empty) and
 cannot change the already-created commit.
@@ -311,12 +322,15 @@ last submission commit, with:
 
 - message = `post.commit` (default `"<commit.prefix> post-sync"`),
 - author = `commit.authorName` / `commit.authorEmail`,
-- author.date = the current time.
+- author.date = the run's `finalWatermark` (the newest synced submission, or the
+  pre-sync watermark when nothing was synced).
 
 That commit participates in the same single `flush()` ref update, so the run
-remains atomic. Because its author.date is "now", a prefixed post commit also
-becomes the next run's watermark — which is correct: any submission with an
-earlier timestamp was either synced in this run or is older than this run.
+remains atomic. Stamping it with `finalWatermark` rather than "now" keeps it
+watermark-neutral: a submission that this run skipped (transient API failure,
+locked problem, list lag) stays newer than the watermark and is retried next
+run. Stamping it "now" would silently skip everything between the newest synced
+submission and the end of the run, forever.
 
 ### 6.1 Dry-run
 
@@ -333,7 +347,10 @@ side effects (notifications, deploys) should check `LEECH_DRY_RUN`.
 - **`submission.after-commit` + `skip`**: treated as `warn` (the commit already
   exists locally; nothing is pushed if a later `fail` occurs).
 - **`post.commit: null` + post files**: files are discarded with a warning.
-- **Timeout**: `SIGTERM` → grace → `SIGKILL`; reported as a hook error.
+- **Timeout**: `SIGTERM` to the process group → grace → `SIGKILL`; reported as
+  a hook error.
+- **Shell**: bash-like shells get `-e -o pipefail`; POSIX shells get `-c` with
+  `set -e` prepended.
 - **Concurrency**: leech's workflow already uses a `concurrency` group;
   hooks inherit that. Hooks that mutate a shared checkout are the user's
   responsibility.
@@ -369,9 +386,11 @@ side effects (notifications, deploys) should check `LEECH_DRY_RUN`.
 - `src/git.ts`
   - Generalize the commit path: extract `commitFiles(files, message, authorDate)`
     from `commitSubmission`, and add a method for the post commit (message +
-    current-time author date). `commitSubmission` delegates to it.
+    `finalWatermark` as the author date, so the watermark stays put).
+    `commitSubmission` delegates to it.
 - `action.yml` / `src/index.ts`
-  - No new action inputs — hooks live in the `config` YAML string.
+  - No new action inputs — hooks live in the `config` YAML string. Declare the
+    `synced` / `skipped-filtered` / `watermark` outputs in `action.yml`.
 
 ## 9. Testing
 
@@ -423,6 +442,6 @@ hooks:
 2. Whether `post` should materialize all files changed this run into its
    workspace (enabling a final pass over every synced file) instead of
    starting empty. Proposal: start empty for v1; revisit if requested.
-3. Whether the post commit should default to a prefixed message (advancing the
-   watermark to "now") or a non-prefixed marker. Proposal: prefixed
-   (`"<prefix> post-sync"`), as documented in §6.
+3. **Resolved**: the post commit defaults to a prefixed message but is stamped
+   with `finalWatermark`, so it stays recognizable as a leech commit without
+   advancing the watermark past submissions that were skipped.

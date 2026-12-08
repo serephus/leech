@@ -82,8 +82,11 @@ hook is a string (shorthand for `{ run }`) or an object.
 
 Each hook is spawned with:
 
-- **argv** — `[shell, "-e", "-o", "pipefail", "-c", run]` (shell from
-  `hooks.shell`, default `bash`).
+- **argv** — `[shell, "-e", "-o", "pipefail", "-c", run]` for bash-like shells
+  (bash, zsh, ksh, mksh); other shells get `[shell, "-c", "set -e\n" + run]`
+  (shell from `hooks.shell`, default `bash`).
+- **process group** — the child is spawned detached so a timeout can signal the
+  whole tree, including backgrounded descendants.
 - **stdin** — one JSON object (the context), then EOF.
 - **stdout/stderr** — streamed to the action log, line-prefixed with
   `[leech:hook:<name>]`.
@@ -140,7 +143,7 @@ interface PostHookContext extends RepoContext {
   hook: "post";
   summary: SyncSummary; // scanned, skippedFiltered, synced, watermark
   finalWatermark: number;
-  pushed: number; // submission commits created this run (post commit may add one)
+  commitCount: number; // submission commits this run (post commit may add one)
   submissions: Array<{
     id: number;
     slug: string;
@@ -193,15 +196,19 @@ Encoding is preserved exactly:
 - A file byte-identical to the materialized original keeps its original content
   and encoding, so untouched PNGs are never re-encoded.
 - A changed or added file is read as bytes: `base64` if it contains a NUL byte,
-  otherwise `utf-8`.
-- A materialized file that is missing afterwards is dropped from the commit.
+  otherwise `utf-8`. Executable files keep mode `100755`; `.git` is skipped.
+- A materialized file that is missing afterwards is dropped from the commit. It
+  cannot delete a path that already exists on the branch: the new tree is layered
+  on top of the branch tree.
 
 An `after-commit` hook has no workspace. A `post` hook starts with an **empty**
 workspace; if it writes files (and `commit` is not `null`), leech creates one
-extra commit chained after the last submission commit, with
-`author.date = now`. That commit joins the same `flush()`, so the run stays
-atomic — and because its message carries the prefix, it also becomes the next
-run's watermark, which is correct.
+extra commit chained after the last submission commit, stamped with the run's
+`finalWatermark` (the newest synced submission, or the pre-sync watermark when
+nothing was synced) rather than "now". That commit joins the same `flush()`, so
+the run stays atomic, and it does not advance the watermark past submissions
+this run skipped (transient failures, locked problems, list lag) — those stay
+eligible for the next run.
 
 ## Error policy
 
@@ -215,9 +222,9 @@ Exit `0` succeeds. Anything else (or a timeout) is handled by the hook's
 | `submission` (`after-commit`) | abort sync (still pre-push) | log & continue | treated as `warn` |
 | `post` | abort before push | discard workspace, push without post commit | rejected |
 
-Timeouts send `SIGTERM`, then `SIGKILL` after a grace period, and are reported
-as hook errors. On any error the hook's workspace is discarded — never partially
-committed.
+Timeouts signal the hook's process group with `SIGTERM`, then `SIGKILL` after a
+grace period, and are reported as hook errors. On any error the hook's workspace
+is discarded — never partially committed.
 
 ## Edge cases
 

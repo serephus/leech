@@ -139,8 +139,10 @@ frontmatter plus the converted description, and one code file per language.
   [Watermark & atomicity](/design/watermark)).
 - `message` — the commit message template. `prefix` is a literal marker and is
   **not** templated; only `message` is.
-- `authorName` / `authorEmail` — the commit author. The author *date* is always
-  the submission timestamp, which is what makes the watermark work.
+- `authorName` / `authorEmail` — the commit author. Submission commits use the
+  submission timestamp as the author *date*, which is what makes the watermark
+  work. The optional post-sync commit uses the run's final watermark instead, so
+  it does not advance past submissions that were skipped.
 
 ### `client`
 
