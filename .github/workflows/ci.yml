@@ -23,6 +23,15 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  # Verifies the flake still evaluates and that fetchPnpmDeps' hash matches the
+  # lockfile (a stale hash otherwise only surfaces at release time).
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix build .# --no-link --print-build-logs
+
   # Keeps the website building on PRs (Pages only deploys from main).
   site:
     runs-on: ubuntu-latest
