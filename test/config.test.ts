@@ -32,6 +32,13 @@ describe("parseConfig", () => {
     expect(cfg.files[1]!.filename).toContain("{{ submission.lang_ext }}");
   });
 
+  it("returns independent default file templates per parse", () => {
+    const first = parseConfig("repo:\n  owner: o\n  name: r");
+    first.files[0]!.content = "mutated";
+    const second = parseConfig("repo:\n  owner: o\n  name: r");
+    expect(second.files[0]!.content).not.toBe("mutated");
+  });
+
   it("normalizes assets and allows disabling", () => {
     expect(parseConfig('assets: null').assets).toBeNull();
     expect(parseConfig('assets: ""').assets).toBe("");

@@ -201,7 +201,12 @@ export const configSchema = z
       .default(null)
       .transform(normalizeAssets),
     filters: filterConfigSchema,
-    files: z.array(fileTemplateSchema).min(1).default(DEFAULT_FILES),
+    // A factory keeps parses independent: mutating one config's `files` must
+    // not mutate the shared DEFAULT_FILES constant (or later parses).
+    files: z
+      .array(fileTemplateSchema)
+      .min(1)
+      .default(() => DEFAULT_FILES.map((file) => ({ ...file }))),
     commit: commitConfigSchema,
     client: clientConfigSchema,
     render: renderConfigSchema,
