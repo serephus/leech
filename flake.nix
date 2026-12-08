@@ -71,13 +71,6 @@
           };
           pr = {
             enforcement = "active";
-            bypass_actors = [
-              {
-                actor_id = 10562;
-                actor_type = "integration";
-                bypass_mode = "exempt";
-              }
-            ];
             conditions.ref_name.include = [ "~DEFAULT_BRANCH" ];
             rules = [
               {
@@ -85,9 +78,7 @@
                 parameters = {
                   strict_required_status_checks_policy = true;
                   required_status_checks = [
-                    { "context" = "check"; }
-                    { "context" = "site"; }
-                    { "context" = "Mergify Merge Protections"; integration_id = 10562; }
+                    { context = "anastome"; integration_id = 6070591; }
                   ];
                 };
               }
