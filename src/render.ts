@@ -196,15 +196,19 @@ export const MARKDOWN_DEFAULTS = {
 } as const;
 
 /**
- * Collapses runs of three or more newlines outside fenced code blocks. Code
- * content must be preserved exactly, so a global replace would corrupt samples
- * that intentionally contain blank lines.
+ * Collapses runs of three or more newlines outside code. Code content must be
+ * preserved exactly, so a global replace would corrupt samples that
+ * intentionally contain blank lines. Both fenced blocks (``` / ~~~) and
+ * indented code blocks (four spaces or a tab) are tracked.
  */
 function collapseBlankLinesOutsideFences(text: string): string {
   const lines = text.split("\n");
   const out: string[] = [];
   let fence: { char: string; length: number } | null = null;
+  let indented = false;
   let blankRun = 0;
+
+  const isIndented = (line: string): boolean => /^(?:\t| {4})/.test(line);
 
   for (const line of lines) {
     const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
@@ -228,6 +232,21 @@ function collapseBlankLinesOutsideFences(text: string): string {
       continue;
     }
 
+    if (indented) {
+      if (line.trim() === "" || isIndented(line)) {
+        out.push(line);
+        continue;
+      }
+      indented = false;
+    }
+
+    if (isIndented(line)) {
+      indented = true;
+      blankRun = 0;
+      out.push(line);
+      continue;
+    }
+
     if (line.trim() === "") {
       blankRun++;
       if (blankRun <= 2) out.push(line);
@@ -239,6 +258,20 @@ function collapseBlankLinesOutsideFences(text: string): string {
   }
 
   return out.join("\n");
+}
+
+/**
+ * Drops leading and trailing blank lines without touching indentation. A plain
+ * `.trim()` would strip the four-space indent of the first line of an indented
+ * code block, silently turning the code into prose.
+ */
+function trimOuterBlankLines(text: string): string {
+  const lines = text.split("\n");
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start]!.trim() === "") start++;
+  while (end > start && lines[end - 1]!.trim() === "") end--;
+  return lines.slice(start, end).join("\n");
 }
 
 /** Memoizes a converter factory by the JSON encoding of its options object. */
@@ -315,7 +348,7 @@ const getTurndown = memoizeOptions(createTurndown);
 function convertMarkdown(html: string, options: MarkdownOptions): string {
   if (!html.trim()) return "";
   const md = getTurndown(options).turndown(html);
-  return collapseBlankLinesOutsideFences(md).trim() + "\n";
+  return trimOuterBlankLines(collapseBlankLinesOutsideFences(md)) + "\n";
 }
 
 /**
@@ -375,18 +408,26 @@ const TYPST_DEFAULTS: TypstRendererOptions = {
 /**
  * Escapes Typst markup special characters in plain text. Brackets must be
  * escaped too: `]` terminates a content block, so an unmatched one (e.g. in
- * the string `"a]b"`) is a hard parse error in Typst.
+ * the string `"a]b"`) is a hard parse error in Typst. A lone backtick would
+ * open an unterminated raw block, and `~` is a non-breaking space, so both are
+ * escaped as well. Line-leading `-`/`+`/`=`/`/` and `N.` are list/heading/term
+ * markers in Typst and would silently restructure prose, so they are escaped
+ * when they start a line.
  */
 function escapeTypstText(text: string): string {
   return text
     .replace(/\\/g, "\\\\")
+    .replace(/`/g, "\\`")
     .replace(/\$/g, "\\$")
     .replace(/#/g, "\\#")
     .replace(/@/g, "\\@")
+    .replace(/~/g, "\\~")
     .replace(/\*/g, "\\*")
     .replace(/_/g, "\\_")
     .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]");
+    .replace(/\]/g, "\\]")
+    .replace(/^(\s*)([-+=/])/gm, "$1\\$2")
+    .replace(/^(\s*)(\d+)\.(?=\s)/gm, "$1$2\\.");
 }
 
 /** Escapes a value for use inside a Typst string literal (link/image targets). */
@@ -449,6 +490,45 @@ function makeTypstConverter(options: TypstOptions): (html: string) => string {
     return out;
   }
 
+  /**
+   * Renders a <ul>/<ol> recursively. Typst nests lists by indentation, so
+   * child lists get two extra spaces per level; rendering each <li> as inline
+   * text would flatten the hierarchy into sibling items.
+   */
+  function renderList(node: domino.DomNode, depth: number): string {
+    const marker = node.nodeName.toLowerCase() === "ol" ? "+ " : "- ";
+    const indent = "  ".repeat(depth);
+    let out = "";
+
+    for (const li of node.childNodes) {
+      if (li.nodeName !== "LI") continue;
+
+      const parts: string[] = [];
+      const nested: string[] = [];
+      for (const child of li.childNodes) {
+        const name = child.nodeName.toLowerCase();
+        if (name === "ul" || name === "ol") {
+          nested.push(renderList(child, depth + 1));
+        } else {
+          parts.push(renderNode(child));
+        }
+      }
+
+      const text = parts.join("").trim();
+      const lines = text
+        .split("\n")
+        .map((line, index) =>
+          index === 0 || line.trim() === ""
+            ? line
+            : `${indent}  ${line.trim()}`
+        );
+      out += `\n${indent}${marker}${lines.join("\n")}`;
+      for (const block of nested) out += block;
+    }
+
+    return out;
+  }
+
   function renderNode(node: domino.DomNode): string {
     if (node.nodeType === 3) return escapeText(node.textContent ?? "");
     const tag = node.nodeName.toLowerCase();
@@ -478,7 +558,11 @@ function makeTypstConverter(options: TypstOptions): (html: string) => string {
           const name = c.nodeName.toLowerCase();
           return name === "sup" || name === "sub";
         });
-        return hasSupSub ? inline(node) : `\`${node.textContent ?? ""}\``;
+        if (hasSupSub) return inline(node);
+        const text = node.textContent ?? "";
+        // A backtick inside the span would close it early, so fall back to
+        // escaped plain text instead of emitting broken raw markup.
+        return text.includes("`") ? escapeText(text) : `\`${text}\``;
       }
       case "pre": {
         // Standard block-code pattern: <pre><code class="language-x">…</code></pre>.
@@ -524,15 +608,8 @@ function makeTypstConverter(options: TypstOptions): (html: string) => string {
         return `${opts.headingPrefixes[level] ?? ""}${inline(node).trim()}\n\n`;
       }
       case "ul":
-      case "ol": {
-        const marker = tag === "ol" ? "+ " : "- ";
-        let out = "";
-        for (const li of node.childNodes) {
-          if (li.nodeName !== "LI") continue;
-          out += `\n${marker}${inline(li).trim()}`;
-        }
-        return `${out}\n\n`;
-      }
+      case "ol":
+        return `${renderList(node, 0)}\n\n`;
       case "a": {
         const href = escapeTypstString(node.getAttribute("href") ?? "");
         const text = inline(node).trim();
@@ -594,7 +671,10 @@ function makeTypstConverter(options: TypstOptions): (html: string) => string {
   return (html: string): string => {
     if (!html.trim()) return "";
     const doc = domino.createDocument(html);
-    return collapseBlankLinesOutsideFences(inline(doc.body)).trim() + "\n";
+    return (
+      trimOuterBlankLines(collapseBlankLinesOutsideFences(inline(doc.body))) +
+      "\n"
+    );
   };
 }
 
