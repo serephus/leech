@@ -26,6 +26,15 @@ inputs:
     description: "Verbose logging."
     required: false
     default: "false"
+outputs:
+  synced:
+    description: "Number of submissions committed (or planned in dry-run mode)."
+  skipped-filtered:
+    description: "Number of candidate submissions removed by filters."
+  watermark:
+    description: >-
+      Watermark (unix seconds) at the start of this run. Submissions at or
+      before it were considered already synced.
 runs:
   using: "node24"
   main: "dist/index.js"
