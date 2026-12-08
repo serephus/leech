@@ -6,9 +6,11 @@ import {
   collectWorkspace,
   hookEnvVars,
   materializeWorkspace,
+  postHookContext,
   resolveOnError,
   runHook,
   scrubEnv,
+  shellArgs,
 } from "../src/hooks";
 import type { CommitFile } from "../src/git";
 import { configureRender } from "../src/render";
@@ -91,6 +93,54 @@ describe("resolveOnError", () => {
   });
 });
 
+describe("shellArgs", () => {
+  it("uses pipefail only for shells that support it", () => {
+    expect(shellArgs("bash", "echo hi")).toEqual([
+      "-e",
+      "-o",
+      "pipefail",
+      "-c",
+      "echo hi",
+    ]);
+    expect(shellArgs("/usr/bin/zsh", "echo hi")).toEqual([
+      "-e",
+      "-o",
+      "pipefail",
+      "-c",
+      "echo hi",
+    ]);
+  });
+
+  it("falls back to set -e for POSIX shells", () => {
+    expect(shellArgs("/bin/sh", "echo hi")).toEqual([
+      "-c",
+      "set -e\necho hi",
+    ]);
+  });
+});
+
+describe("postHookContext", () => {
+  it("exposes the commit count and final watermark", () => {
+    const ctx = postHookContext(
+      {
+        repo: { owner: "o", name: "r" },
+        branch: "main",
+        destination: "solutions",
+        site: "leetcode.com",
+        dryRun: false,
+        verbose: false,
+      },
+      { scanned: 3, skippedFiltered: 1, synced: 2, watermark: 10 },
+      42,
+      2,
+      []
+    );
+    expect(ctx.commitCount).toBe(2);
+    expect(ctx.finalWatermark).toBe(42);
+    expect(ctx.summary.watermark).toBe(10);
+  });
+});
+
 describe("workspace protocol", () => {
   it("round-trips edits, additions, and deletions", async () => {
     const dir = await tmp();
@@ -155,6 +205,22 @@ describe("workspace protocol", () => {
       const collected = await collectWorkspace(dir, originals);
       expect(collected[0]!.encoding).toBe("base64");
       expect((collected[0]!.content as Buffer).equals(Buffer.from([0x00, 0x00]))).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips .git and records executable files", async () => {
+    const dir = await tmp();
+    try {
+      await fs.mkdir(path.join(dir, ".git"), { recursive: true });
+      await fs.writeFile(path.join(dir, ".git", "config"), "x");
+      await fs.writeFile(path.join(dir, "run.sh"), "#!/bin/sh\n");
+      await fs.chmod(path.join(dir, "run.sh"), 0o755);
+
+      const collected = await collectWorkspace(dir, []);
+      expect(collected.map((f) => f.path)).toEqual(["run.sh"]);
+      expect(collected[0]!.mode).toBe("100755");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

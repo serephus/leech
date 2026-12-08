@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -115,7 +115,8 @@ export interface PostHookContext extends RepoContext {
   hook: "post";
   summary: SyncSummary;
   finalWatermark: number;
-  pushed: number;
+  /** Number of per-submission commits created in this run (the post commit is extra). */
+  commitCount: number;
   submissions: Array<{
     id: number;
     slug: string;
@@ -178,10 +179,17 @@ export function postHookContext(
   repo: RepoContext,
   summary: SyncSummary,
   finalWatermark: number,
-  pushed: number,
+  commitCount: number,
   submissions: PostHookContext["submissions"]
 ): PostHookContext {
-  return { ...repo, hook: "post", summary, finalWatermark, pushed, submissions };
+  return {
+    ...repo,
+    hook: "post",
+    summary,
+    finalWatermark,
+    commitCount,
+    submissions,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -227,11 +235,17 @@ export async function collectWorkspace(
     const abs = rel ? path.join(dir, rel) : dir;
     const entries = await fs.readdir(abs, { withFileTypes: true });
     for (const entry of entries) {
+      // A hook that initializes a repository must not commit its internals.
+      if (entry.name === ".git") continue;
       const relPath = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         await walk(relPath);
       } else if (entry.isFile()) {
-        const bytes = await fs.readFile(path.join(dir, relPath));
+        const absPath = path.join(dir, relPath);
+        const bytes = await fs.readFile(absPath);
+        const stat = await fs.stat(absPath);
+        const mode: CommitFile["mode"] =
+          stat.mode & 0o111 ? "100755" : "100644";
         const original = originalByPath.get(relPath);
         if (original) {
           const originalBytes =
@@ -239,7 +253,9 @@ export async function collectWorkspace(
               ? Buffer.from(original.content, "utf8")
               : original.content;
           if (bytes.equals(originalBytes)) {
-            collected.push(original);
+            collected.push(
+              (original.mode ?? "100644") === mode ? original : { ...original, mode }
+            );
             continue;
           }
         }
@@ -248,6 +264,7 @@ export async function collectWorkspace(
           path: relPath,
           content: binary ? bytes : bytes.toString("utf8"),
           encoding: binary ? "base64" : "utf-8",
+          mode,
         });
       }
     }
@@ -291,6 +308,42 @@ export interface RunHookResult {
   error?: string;
 }
 
+/** Grace period between SIGTERM and SIGKILL for a timed-out hook. */
+const KILL_GRACE_MS = 2000;
+
+/**
+ * Builds the argv for the configured shell. bash-like shells get `-e -o
+ * pipefail`; POSIX shells (dash/sh) reject `-o pipefail`, so they get `-c`
+ * with `set -e` prepended to the command.
+ */
+export function shellArgs(shell: string, run: string): string[] {
+  const name = path.basename(shell).toLowerCase();
+  if (["bash", "zsh", "ksh", "mksh"].includes(name)) {
+    return ["-e", "-o", "pipefail", "-c", run];
+  }
+  return ["-c", `set -e\n${run}`];
+}
+
+/**
+ * Signals a hook and all of its descendants. The child is spawned detached, so
+ * it leads its own process group and `-pid` reaches backgrounded children too.
+ */
+export function signalProcessTree(
+  child: ChildProcess,
+  signal: NodeJS.Signals
+): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 /**
  * Runs a hook command. `run`/`cwd`/`env` values are rendered as Nunjucks
  * templates against `context` first; the context is also written to stdin as
@@ -328,14 +381,15 @@ export async function runHook(
 
   return new Promise<RunHookResult>((resolve) => {
     let settled = false;
-    let closed = false;
     let timedOut = false;
     let timer: NodeJS.Timeout | undefined;
 
-    const child = spawn(opts.shell, ["-e", "-o", "pipefail", "-c", run], {
+    const child = spawn(opts.shell, shellArgs(opts.shell, run), {
       cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
+      // Own process group, so a timeout can signal backgrounded descendants.
+      detached: true,
     });
 
     const finish = (result: RunHookResult): void => {
@@ -348,10 +402,10 @@ export async function runHook(
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGTERM");
+        signalProcessTree(child, "SIGTERM");
         const killer = setTimeout(() => {
-          if (!closed) child.kill("SIGKILL");
-        }, 2000);
+          signalProcessTree(child, "SIGKILL");
+        }, KILL_GRACE_MS);
         killer.unref();
       }, timeoutMs);
       timer.unref();
@@ -371,11 +425,12 @@ export async function runHook(
     });
 
     child.on("close", (code, signal) => {
-      closed = true;
       const output = [stdout.trimEnd(), stderr.trimEnd()]
         .filter((s) => s.length > 0)
         .join("\n");
       if (timedOut) {
+        // The shell is gone, but backgrounded descendants may still be alive.
+        signalProcessTree(child, "SIGKILL");
         if (output) hookLog(opts.name, output);
         finish({
           ok: false,
