@@ -202,11 +202,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796108054,
-        "narHash": "sha256-Ytl6d8wX61mypkj4Aj80Ws+VnxAsBM7FI2LYPSFXbWI=",
+        "lastModified": 1796172834,
+        "narHash": "sha256-0U7LCqz3UZPuT8/Po5gKl0y18DpvzouptQSc7Xf1Ua0=",
         "owner": "serephus",
         "repo": "nixit",
-        "rev": "a393468ddd110659b6d5cd5efd99793d82b88a4b",
+        "rev": "d5644b109dde783c819fd225285e8d12761dc1e6",
         "type": "github"
       },
       "original": {
@@ -274,11 +274,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795522582,
-        "narHash": "sha256-2UgrrjTeYt4UMmsjdcUjhxSnCGYOlzMuGuk7dRB5Kq4=",
+        "lastModified": 1795860178,
+        "narHash": "sha256-ohgonNy3+RvquNpQVDOiI7lanO246mw1qZ/RaBIXUFE=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "639e209cc8eecd0c307fd95c8aabc011bf047c41",
+        "rev": "f88aa8dea8f4136a0897fd7baddb3a07481f29f6",
         "type": "github"
       },
       "original": {
