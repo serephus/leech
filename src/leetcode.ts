@@ -1,4 +1,5 @@
 import type { Question, SubmissionDetails, SubmissionListEntry } from "./types";
+import pkg from "../package.json";
 
 /** Total request attempts (1 initial + retries) for transient failures. */
 const MAX_ATTEMPTS = 3;
@@ -12,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 30000;
  * and cookie names but a different host.
  */
 export type LeetCodeSite = "leetcode.com" | "leetcode.cn";
-const USER_AGENT = "leech/0.1";
+const USER_AGENT = `leech/${pkg.version}`;
 
 /** A normalized page of submissions (the wire shape lives in ListResponse). */
 interface SubmissionPage {
