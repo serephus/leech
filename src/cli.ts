@@ -24,7 +24,7 @@ Options:
 Value flags also accept the --flag=value form.
 `;
 
-interface CliOptions {
+export interface CliOptions {
   config?: string;
   session?: string;
   csrf?: string;
@@ -36,7 +36,7 @@ interface CliOptions {
 }
 
 /** Parses argv. Returns null after handling `--help`. Throws on invalid input. */
-function parseArgs(argv: string[]): CliOptions | null {
+export function parseArgs(argv: string[]): CliOptions | null {
   const opts: CliOptions = { dryRun: false, verbose: false };
 
   for (let i = 0; i < argv.length; i++) {
@@ -95,7 +95,7 @@ function parseArgs(argv: string[]): CliOptions | null {
 }
 
 /** Parses `owner/name`, rejecting extra path segments. */
-function parseRepo(value: string): { owner: string; name: string } {
+export function parseRepo(value: string): { owner: string; name: string } {
   const match = /^([^/]+)\/([^/]+)$/.exec(value);
   if (!match) throw new Error(`--repo must be owner/name, got "${value}"`);
   return { owner: match[1]!, name: match[2]! };

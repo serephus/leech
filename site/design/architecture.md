@@ -53,8 +53,8 @@ parse config (zod)
 
 ## The no-checkout commit model
 
-`SyncCommitter` (`src/git.ts`) builds commits with three GitHub API calls per
-submission and defers the push:
+`SyncCommitter` (`src/git.ts`) builds commits through the Git Data API (one
+blob per file plus a tree and a commit per submission) and defers the push:
 
 1. **`createBlob`** for every rendered file — `utf-8` for text, `base64` for
    binary assets.

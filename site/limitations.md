@@ -29,9 +29,20 @@ leech is deliberately narrow. Knowing what it does *not* do will save you time.
 - **Re-syncs overwrite files with the same path.** An improved solution replaces
   the old file. To preserve every attempt, include `submission.id` (or another
   unique key) in the filename.
+- **The watermark scan reads the whole branch history.** It walks commits
+  newest-first, 100 per page, on every run (author dates can be out of order, so
+  it cannot stop early safely). On very large repositories this costs a few
+  extra API calls; a stale `commit.prefix` makes it scan everything for nothing.
 - **Changing `commit.prefix` resets the watermark** and re-syncs everything.
   Pick a prefix and keep it, or point it at your previous tool's commit header
   to inherit history.
+- **Changing filters does not backfill.** The watermark is the newest synced
+  submission, so older submissions (including ones a previous filter dropped)
+  are never candidates again. Reset the watermark (change the prefix
+  temporarily) or sync into a fresh branch to import them.
+- **The post-sync commit does not move the watermark.** It is stamped with the
+  newest synced submission, so submissions skipped by a run are retried next
+  time.
 - **Requires `permissions: contents: write`.** Without it the ref update fails.
 - **`force: false`.** If the branch moves between the watermark scan and the
   push, the run is rejected rather than clobbering the new commits. Use a
@@ -41,7 +52,11 @@ leech is deliberately narrow. Knowing what it does *not* do will save you time.
 
 ## Hooks
 
-- **No Windows.** leech targets `ubuntu-latest`; `bash` is the default shell.
+- **No Windows.** leech targets `ubuntu-latest`. bash-like shells get
+  `-e -o pipefail`; other shells get `-c` with `set -e` prepended.
+- **Deleting a file only affects the current commit.** The hook workspace holds
+  this submission's rendered files; removing one prevents it from being
+  committed, but cannot delete a path that already exists on the branch.
 - **No repository checkout by default.** Hooks run in the action's environment.
   If a hook needs the repo's files, add `actions/checkout` to the workflow
   first.

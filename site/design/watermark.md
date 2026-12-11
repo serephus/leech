@@ -47,6 +47,22 @@ Set `commit.prefix` to the header your previous sync tool used — for example
 `Sync LeetCode submission` (joshcai/leetcode-sync) or `[LeetCode Sync]` — and
 leech inherits the existing watermark instead of re-syncing your whole history.
 
+### The post-sync commit is watermark-neutral
+
+The optional `post` hook commit defaults to a prefixed message
+(`"<prefix> post-sync"`) but is stamped with the run's `finalWatermark` — the
+newest submission actually synced — not the current time. So it never moves the
+watermark past a submission that was skipped this run (transient API failure,
+locked problem, list lag); those are retried on the next run.
+
+### Changing filters does not backfill
+
+The watermark is the newest **synced** submission, so anything older is no
+longer a candidate. Switching `filters.status` to `all` (or adding a language)
+only affects future runs; previously filtered submissions are not revisited. To
+import older submissions, reset the watermark by changing `commit.prefix`
+temporarily (or sync into a fresh branch).
+
 ### Re-syncing overwrites
 
 When a submission is re-synced (because the prefix changed, or because you reset

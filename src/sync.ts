@@ -229,11 +229,16 @@ export async function collectCandidates(
   watermark: number
 ): Promise<SubmissionListEntry[]> {
   const candidates: SubmissionListEntry[] = [];
+  const seen = new Set<number>();
   let offset = 0;
   for (;;) {
     const page = await client.listSubmissions(offset);
     for (const entry of page.submissions) {
       if (entry.timestamp <= watermark) return candidates;
+      // Offset pagination over a live list can repeat an entry when a new
+      // submission lands mid-pagination; never process the same id twice.
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
       candidates.push(entry);
     }
     if (!page.hasMore || page.submissions.length === 0) return candidates;
@@ -620,7 +625,11 @@ async function runPostHook(o: RunPostHookOptions): Promise<void> {
       `[dry-run] would create post-sync commit "${postMessage}" with ${postFiles.length} file(s)`
     );
   } else {
-    await o.committer.commitPostSync(postFiles, postMessage);
+    await o.committer.commitPostSync(
+      postFiles,
+      postMessage,
+      o.finalWatermark
+    );
     log(`committed post-sync "${postMessage}" (${postFiles.length} file(s))`);
   }
 }

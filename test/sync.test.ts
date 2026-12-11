@@ -53,6 +53,19 @@ describe("collectCandidates", () => {
     };
     expect(await collectCandidates(client, 100)).toEqual([]);
   });
+
+  it("deduplicates an entry repeated across pages", async () => {
+    const pages = [
+      { hasMore: true, submissions: [mk(3, 300), mk(2, 200)] },
+      { hasMore: false, submissions: [mk(2, 200), mk(1, 100)] },
+    ];
+    let call = 0;
+    const client = { listSubmissions: async () => pages[call++]! };
+
+    const result = await collectCandidates(client, 0);
+
+    expect(result.map((entry) => entry.id)).toEqual([3, 2, 1]);
+  });
 });
 
 describe("planAssets", () => {

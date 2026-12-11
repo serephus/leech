@@ -17,7 +17,9 @@ A `submission` hook with `when: before-commit` runs before the commit is created
 and may edit, add, or delete the files that get committed. With
 `when: after-commit` it runs after the commit object exists (observational
 only). A `post` hook runs before the single ref update; files it writes become
-an optional post-sync commit in the same push.
+an optional post-sync commit in the same push. The post commit is stamped with
+the run's final watermark (the newest synced submission), not the current time,
+so it never advances the watermark past submissions this run skipped.
 
 ## Configuration
 
@@ -34,7 +36,9 @@ hooks:
   submission:
     when: before-commit # before-commit | after-commit
     run: |
-      npx prettier --write '{{ question.title_slug }}/{{ submission.lang_ext }}'
+      # Run inside the hook workspace, where this submission's files live.
+      cd "$LEECH_HOOK_DIR"
+      npx prettier --write .
 
   post:
     run: node .github/generate-index.mjs "$LEECH_HOOK_DIR"
@@ -70,7 +74,7 @@ The stdin JSON differs by phase:
 - `submission` gets the same `submission` / `question` objects as file templates,
   plus `index`, `total`, `files`, and `workspace`.
 - `pre` gets `watermark` and `prefix`.
-- `post` gets `summary`, `finalWatermark`, `pushed`, and `submissions`.
+- `post` gets `summary`, `finalWatermark`, `commitCount`, and `submissions`.
 
 The full schema lives in the
 [hooks design doc](https://github.com/serephus/leech/blob/main/docs/hooks.md).
@@ -80,8 +84,11 @@ The full schema lives in the
 For a `submission` hook with `when: before-commit`, leech materializes the
 rendered files and downloaded assets into a temp directory exposed as
 `LEECH_HOOK_DIR`, runs the hook, then commits whatever is left. The hook may
-edit files in place, add files, or delete files. Unchanged binary files keep
-their exact bytes.
+edit files in place, add files, or delete files. Deleting a materialized file
+excludes it from this commit; it does not remove a file that already exists on
+the branch at the same path (commits are built on top of the branch tree).
+Unchanged binary files keep their exact bytes; executable bits set by the hook
+are preserved (`100755`); a `.git` directory is ignored.
 
 If a hook's `cwd` needs the target repository's files, add
 `actions/checkout` to the workflow first — leech itself never checks the repo

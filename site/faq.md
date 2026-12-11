@@ -63,6 +63,9 @@ Yes. Set `repo.owner` and `repo.name` in the config. The `github-token` needs
 
 Yes — that's the default (`filters.status: accepted`). Use `status: all` to keep
 failed/attempted submissions too (useful if you want to track wrong answers).
+Switching later does not backfill older submissions: the watermark is the newest
+synced submission, so anything older is no longer a candidate. See
+[Watermark & atomicity](/design/watermark).
 
 ## My images 404 / I want my repo to be self-contained
 

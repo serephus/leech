@@ -88,7 +88,7 @@ Each conversion filter accepts an options object as a template argument:
 | `bulletListMarker` | `-` | `-` \| `*` \| `+` |
 | `codeBlockStyle` | `fenced` | `fenced` \| `indented` |
 | `fence` | ` ``` ` | Fence characters |
-| `emDelimiter` | `_` | `*` \| `_` |
+| `emDelimiter` | `*` | `*` \| `_` |
 | `strongDelimiter` | `**` | `**` \| `__` |
 | `linkStyle` | `inlined` | `inlined` \| `referenced` |
 | `linkReferenceStyle` | `full` | `full` \| `collapsed` \| `shortcut` |
@@ -109,7 +109,7 @@ blocks, and tables.
 | --- | --- | --- |
 | `headingPrefixes` | `["", "= ", "== ", …]` | Prefix per heading level 1–6 |
 | `codeFence` | ` ``` ` | Fence characters |
-| `escape` | `true` | Escape Typst special characters, including `[`/`]`, so unmatched brackets in problem strings don't break the document |
+| `escape` | `true` | Escape Typst special characters, including brackets, backticks, `~`, and line-leading list/heading markers |
 | `hr` | `#line(length: 100%)` | Thematic break |
 | `superscript` | `["#super[", "]"]` | Real Typst superscript; `false` renders inline |
 | `subscript` | `["#sub[", "]"]` | Real Typst subscript; `false` renders inline |

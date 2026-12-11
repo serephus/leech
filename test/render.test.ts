@@ -155,6 +155,15 @@ describe("makeToMarkdown", () => {
     );
     expect(md).not.toContain("~");
   });
+
+  it("preserves indented code blocks and their blank lines", () => {
+    const md = makeToMarkdown({ codeBlockStyle: "indented" })(
+      "<pre><code>a\n\n\nb\n</code></pre>"
+    );
+    // The first line keeps its four-space indent (a plain trim() would drop
+    // it) and the blank lines inside the block are not collapsed.
+    expect(md).toContain("    a\n    \n    \n    b");
+  });
 });
 
 describe("makeToTypst", () => {
@@ -288,6 +297,31 @@ describe("toTypst", () => {
       toTypst('<p><a href="https://e.com">a]b</a></p>')
     ).toContain('#link("https://e.com")[a\\]b]');
     expect(toTypst("<p><del>x]y</del></p>")).toContain("#strike[x\\]y]");
+  });
+
+  it("escapes backticks, tildes, and line-leading markup", () => {
+    // A lone backtick would open an unterminated raw block.
+    expect(toTypst("<p>a ` b</p>")).toBe("a \\` b\n");
+    // ~ is a non-breaking space in Typst.
+    expect(toTypst("<p>a~b</p>")).toBe("a\\~b\n");
+    // These would silently become lists/headings/terms at line start.
+    expect(toTypst("<p>- item</p>")).toBe("\\- item\n");
+    expect(toTypst("<p>+ item</p>")).toBe("\\+ item\n");
+    expect(toTypst("<p>= heading</p>")).toBe("\\= heading\n");
+    expect(toTypst("<p>/ term: desc</p>")).toBe("\\/ term: desc\n");
+    expect(toTypst("<p>1. item</p>")).toBe("1\\. item\n");
+  });
+
+  it("falls back to escaped text for inline code containing a backtick", () => {
+    expect(toTypst("<p><code>a`b</code></p>")).toBe("a\\`b\n");
+  });
+
+  it("nests lists by indentation", () => {
+    expect(
+      toTypst("<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>")
+    ).toBe("- a\n  - b\n    - c\n");
+    // Ordered and unordered lists use different markers.
+    expect(toTypst("<ol><li>a</li></ol>")).toContain("+ a");
   });
 
   it("converts br to a real Typst line break", () => {
