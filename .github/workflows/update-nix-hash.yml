@@ -1,0 +1,92 @@
+name: Update Nix pnpmDeps hash
+
+# Keeps flake.nix's fetchPnpmDeps hash in sync with pnpm-lock.yaml on PRs,
+# so dependency bumps don't fail the Nix check until someone manually updates it.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/update-nix-hash.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-nix-hash-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    # Pushes back to same-repo branches only (including Dependabot branches).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          token: ${{ secrets.GH_PAT }}
+
+      - uses: cachix/install-nix-action@v32
+
+      - name: Update hash if stale
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          log="$(mktemp)"
+          if nix build .# --no-link --print-build-logs >"$log" 2>&1; then
+            echo "pnpmDeps hash is up to date"
+            exit 0
+          fi
+
+          new_hash="$(grep -oE 'got:[[:space:]]+sha256-[A-Za-z0-9+/=]+' "$log" | head -n1 | awk '{print $2}' || true)"
+          if [ -z "$new_hash" ]; then
+            echo "nix build failed for a reason other than a hash mismatch:"
+            cat "$log"
+            exit 1
+          fi
+
+          echo "Updating pnpmDeps hash to $new_hash"
+          python3 - "$new_hash" <<'PY'
+          import re
+          import sys
+
+          new_hash = sys.argv[1]
+          path = "flake.nix"
+          with open(path, encoding="utf-8") as f:
+              content = f.read()
+
+          pattern = r'(pnpmDeps\s*=\s*pkgs\.fetchPnpmDeps\s*\{.*?hash\s*=\s*")[^"]+(";)'
+          updated, count = re.subn(
+              pattern,
+              lambda m: m.group(1) + new_hash + m.group(2),
+              content,
+              count=1,
+              flags=re.S,
+          )
+          if count != 1:
+              raise SystemExit(f"Could not find pnpmDeps hash in {path}")
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+          PY
+
+          git add flake.nix
+          nix build .# --no-link --print-build-logs
+
+          if git diff --cached --quiet; then
+            echo "flake.nix did not change after updating the hash"
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(nix): update pnpmDeps hash"
+          git push
