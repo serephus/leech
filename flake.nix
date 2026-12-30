@@ -110,7 +110,7 @@
             pname = "leech";
             inherit version src;
             fetcherVersion = 4;
-            hash = "sha256-V/qWt6Nwy1nGJiRFWaFnHlh06FTqHlqsvNqttPdDioE=";
+            hash = "sha256-OWmhaViGomnieObPV38oYb5q6jo/f/uVc1KV5ExQGLQ=";
           };
 
           buildPhase = ''
